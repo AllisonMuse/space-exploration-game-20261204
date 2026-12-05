@@ -1,9 +1,10 @@
-// VOIDBOUND — all canvas drawing. One job: turn the game state into one
-// readable 1280x480 frame: starfield, nebula, planets, ship, HUD, log,
-// banners and every screen.
+// VOIDBOUND v2 — all canvas drawing. One job: turn the game state into one
+// readable 1280x480 frame: starfield, nebula, planets, ship, HUD, objectives,
+// log, banners and every screen.
 
-import { VIEW_W, VIEW_H, WORLD_W, WORLD_H, PALETTE, SHIP, SURVEY } from './config.js';
+import { VIEW_W, VIEW_H, WORLD_W, WORLD_H, PALETTE, SHIP, SURVEY, SYSTEMS, CONTRACTS } from './config.js';
 import { currentContract, fuelMax, scanRange } from './world.js';
+import { objectivesList, nextTarget, fuelEstimate } from './objectives.js';
 
 // Pre-built star layers (screen-space parallax), built once per seed.
 let starLayers = null;
@@ -64,6 +65,8 @@ function drawBackground(ctx, cam, world, t) {
     { x: 900, y: 300, r: 300, c: PALETTE.nebulaB },
     { x: 1500, y: 1250, r: 340, c: PALETTE.nebulaC },
     { x: 400, y: 1200, r: 260, c: PALETTE.nebulaB },
+    { x: 2160, y: 760, r: 380, c: PALETTE.nebulaD },
+    { x: 480, y: 1330, r: 300, c: PALETTE.nebulaC },
   ];
   for (const n of nebulae) {
     const nx = n.x - cam.x;
@@ -96,8 +99,69 @@ function drawStar(ctx, x, y, r, color, name, charted) {
   ctx.fillText(name, x, y - r - 8);
 }
 
+function drawMarkerGlyph(ctx, x, y, body) {
+  // Drawn shapes, not font glyphs: they render in any headless font.
+  if (body.kind === 'artifact') {
+    ctx.fillStyle = body.color;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 9);
+    ctx.lineTo(x + 7, y);
+    ctx.lineTo(x, y + 9);
+    ctx.lineTo(x - 7, y);
+    ctx.closePath();
+    ctx.fill();
+    return;
+  }
+  if (body.kind === 'salvage') {
+    ctx.fillStyle = body.color;
+    ctx.fillRect(x - 7, y - 7, 14, 14);
+    ctx.fillStyle = '#04060f';
+    ctx.fillRect(x - 2, y - 6, 4, 12);
+    ctx.fillRect(x - 6, y - 2, 12, 4);
+    return;
+  }
+  ctx.fillStyle = body.color;
+  ctx.font = 'bold 13px monospace';
+  ctx.textAlign = 'center';
+  const glyph = body.kind === 'derelict' ? '◆' : body.kind === 'rescue' ? '!' : body.kind === 'anomaly' ? '?' : body.kind === 'signal' ? '?' : '*';
+  ctx.fillText(glyph, x, y + 5);
+}
+
 function drawPlanet(ctx, x, y, body, t) {
-  if (body.kind === 'derelict' || body.kind === 'rescue' || body.kind === 'anomaly' || body.kind === 'comet') {
+  if (body.kind === 'blackhole') {
+    // A black hole: dark disc, bright accretion ring, swirling sparks.
+    ctx.fillStyle = '#000000';
+    ctx.beginPath();
+    ctx.arc(x, y, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ff8a5a';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(x, y, 26, 9, -0.3, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 180, 120, 0.5)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(x, y, 34, 12, -0.3, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let i = 0; i < 5; i++) {
+      const a = t * 1.2 + (i / 5) * Math.PI * 2;
+      const px = x + Math.cos(a) * 26;
+      const py = y + Math.sin(a) * 9 - 2;
+      ctx.fillStyle = '#ffd27a';
+      ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
+    }
+    ctx.fillStyle = PALETTE.white;
+    ctx.font = '11px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(body.name, x, y - 32);
+    if (body.surveyed) {
+      ctx.fillStyle = PALETTE.green;
+      ctx.fillText('✓ SURVEYED', x, y + 30);
+    }
+    return;
+  }
+  if (body.kind === 'derelict' || body.kind === 'rescue' || body.kind === 'anomaly' || body.kind === 'comet' || body.kind === 'artifact' || body.kind === 'salvage' || body.kind === 'signal') {
     // Sites are drawn as markers, not worlds.
     const pulse = 1 + 0.15 * Math.sin(t * 3);
     ctx.strokeStyle = body.color;
@@ -105,12 +169,22 @@ function drawPlanet(ctx, x, y, body, t) {
     ctx.beginPath();
     ctx.arc(x, y, 14 * pulse, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.fillStyle = body.color;
-    ctx.font = 'bold 13px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(body.kind === 'derelict' ? '◆' : body.kind === 'rescue' ? '!' : body.kind === 'anomaly' ? '?' : '*', x, y + 5);
+    drawMarkerGlyph(ctx, x, y, body);
+    ctx.fillStyle = PALETTE.white;
     ctx.font = '11px monospace';
+    ctx.textAlign = 'center';
     ctx.fillText(body.name, x, y - 20);
+    if (body.kind === 'comet') {
+      // A bright tail trailing behind the comet.
+      for (let i = 1; i <= 6; i++) {
+        ctx.globalAlpha = 0.5 - i * 0.07;
+        ctx.fillStyle = '#cfe8ff';
+        ctx.beginPath();
+        ctx.arc(x + i * 12, y + i * 7, 4 - i * 0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
     if (body.surveyed) {
       ctx.fillStyle = PALETTE.green;
       ctx.fillText('✓ SURVEYED', x, y + 28);
@@ -125,6 +199,41 @@ function drawPlanet(ctx, x, y, body, t) {
   ctx.beginPath();
   ctx.arc(x, y, body.r, 0, Math.PI * 2);
   ctx.fill();
+  // Surface detail, clipped to the disc.
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, body.r, 0, Math.PI * 2);
+  ctx.clip();
+  if (body.kind === 'gas') {
+    // Bands drift slowly, like weather.
+    for (let i = 0; i < 3; i++) {
+      const by = y - body.r * 0.5 + i * body.r * 0.5 + Math.sin(t * 0.25 + i * 2) * 2;
+      ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.18)';
+      ctx.fillRect(x - body.r, by, body.r * 2, body.r * 0.22);
+    }
+  } else if (body.kind === 'ocean') {
+    // Cloud swirls curling over the water.
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < 2; i++) {
+      const a0 = t * 0.12 + i * Math.PI;
+      ctx.beginPath();
+      ctx.arc(x, y, body.r * (0.45 + i * 0.25), a0, a0 + 2.2);
+      ctx.stroke();
+    }
+  } else if (body.kind === 'lava') {
+    // Glowing cracks in the crust.
+    ctx.strokeStyle = 'rgba(255, 140, 60, 0.9)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x - body.r * 0.6, y - body.r * 0.2);
+    ctx.lineTo(x - body.r * 0.1, y + body.r * 0.1);
+    ctx.lineTo(x + body.r * 0.3, y - body.r * 0.3);
+    ctx.moveTo(x + body.r * 0.1, y + body.r * 0.5);
+    ctx.lineTo(x + body.r * 0.5, y + body.r * 0.2);
+    ctx.stroke();
+  }
+  ctx.restore();
   if (body.ring) {
     ctx.strokeStyle = 'rgba(232, 200, 140, 0.75)';
     ctx.lineWidth = 3;
@@ -211,6 +320,13 @@ function drawShip(ctx, ship, t) {
   ctx.beginPath();
   ctx.arc(0, -4, 3, 0, Math.PI * 2);
   ctx.fill();
+  // Blinking nav light on the nose.
+  if (Math.sin(t * 4) > 0) {
+    ctx.fillStyle = '#ff6b5e';
+    ctx.beginPath();
+    ctx.arc(0, -14, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
   // Autopilot destination marker.
   if (ship.autopilot) {
@@ -258,6 +374,40 @@ function bar(ctx, x, y, w, h, frac, color, label, text) {
   ctx.fillText(text, x + w, y - 4);
 }
 
+function drawObjectives(ctx, game) {
+  const { world, ship } = game;
+  const list = objectivesList(world);
+  const ox = 12;
+  const oy = 56;
+  const ow = 252;
+  const oh = 26 + list.length * 16;
+  ctx.fillStyle = PALETTE.panel;
+  ctx.fillRect(ox, oy, ow, oh);
+  ctx.strokeStyle = PALETTE.panelEdge;
+  ctx.strokeRect(ox, oy, ow, oh);
+  ctx.fillStyle = PALETTE.hud;
+  ctx.font = 'bold 12px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText('CONTRACTS', ox + 10, oy + 18);
+  ctx.font = '10px monospace';
+  let yy = oy + 36;
+  for (const o of list) {
+    ctx.fillStyle = o.done ? PALETTE.green : o.current ? PALETTE.hud : PALETTE.hudDim;
+    const mark = o.done ? '✓' : o.current ? '▶' : '·';
+    ctx.fillText(`${mark} ${o.n}. ${o.title}`, ox + 10, yy);
+    yy += 16;
+  }
+  // The current objective's target, with the fuel it will cost to get there.
+  const target = nextTarget(world);
+  if (target) {
+    const dist = Math.round(Math.hypot(target.x - ship.x, target.y - ship.y));
+    const fuel = fuelEstimate(world, ship, target);
+    ctx.fillStyle = PALETTE.cyan;
+    ctx.font = '10px monospace';
+    ctx.fillText(`NEXT: ${target.name} — ${dist} px · ~${fuel} fuel`, ox + 10, yy + 2);
+  }
+}
+
 function drawHud(ctx, game) {
   const { world, ship } = game;
   // Top bar.
@@ -280,7 +430,7 @@ function drawHud(ctx, game) {
   ctx.fillStyle = PALETTE.white;
   ctx.font = 'bold 13px monospace';
   ctx.textAlign = 'center';
-  ctx.fillText(c ? `CONTRACT ${world.contractIndex + 1}/6: ${c.title}` : 'CAMPAIGN COMPLETE — FREE ROAM', 820, 24);
+  ctx.fillText(c ? `CONTRACT ${world.contractIndex + 1}/${CONTRACTS.length}: ${c.title}` : 'CAMPAIGN COMPLETE — FREE ROAM', 820, 24);
   ctx.fillStyle = PALETTE.hudDim;
   ctx.font = '11px monospace';
   ctx.fillText(c ? c.hint : `Endless mode — total survey data ${world.data}`, 820, 40);
@@ -292,8 +442,8 @@ function drawHud(ctx, game) {
   ctx.fillStyle = PALETTE.hudDim;
   ctx.fillText(world.beaconDead ? 'BEACON LOST' : `beacon dies Sol ${9}`, VIEW_W - 14, 41);
 
-  // Captain's log panel (right). Each entry wraps to at most two lines and
-  // the next entry starts below the wrapped text, never on top of it.
+  // Objectives panel (left) and captain's log panel (right).
+  drawObjectives(ctx, game);
   const lx = 1010;
   const ly = 56;
   ctx.fillStyle = PALETTE.panel;
@@ -337,6 +487,22 @@ function drawHud(ctx, game) {
     ctx.arc(sx, sy, sys.charted ? 4 : 3, 0, Math.PI * 2);
     ctx.fill();
   }
+  // Wandering signals show as cyan dots; the black hole as a red ring.
+  for (const s of world.signals) {
+    const sx = mx + (s.x / WORLD_W) * mw;
+    const sy = my + 18 + (s.y / WORLD_H) * (mh - 22);
+    ctx.fillStyle = PALETTE.cyan;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const maw = world.systems[10];
+  const mawX = mx + (maw.x / WORLD_W) * mw;
+  const mawY = my + 18 + (maw.y / WORLD_H) * (mh - 22);
+  ctx.strokeStyle = '#ff8a5a';
+  ctx.beginPath();
+  ctx.arc(mawX, mawY, 5, 0, Math.PI * 2);
+  ctx.stroke();
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
   ctx.arc(mx + (ship.x / WORLD_W) * mw, my + 18 + (ship.y / WORLD_H) * (mh - 22), 3.5, 0, Math.PI * 2);
@@ -419,9 +585,9 @@ function drawShop(ctx, game) {
   const sys = game.nearStation;
   if (!sys || !sys.station) return;
   const w = 460;
-  const h = 300;
+  const h = 330;
   const x = VIEW_W / 2 - w / 2;
-  const y = 90;
+  const y = 76;
   ctx.fillStyle = 'rgba(4,8,18,0.94)';
   ctx.fillRect(x, y, w, h);
   ctx.strokeStyle = PALETTE.hud;
@@ -434,7 +600,7 @@ function drawShop(ctx, game) {
   ctx.fillStyle = PALETTE.white;
   ctx.font = '12px monospace';
   ctx.fillText(`Fuel ${Math.round(ship.fuel)}/${fuelMax(world)} · ${world.credits} credits — press F to buy 25 fuel (50 cr)`, VIEW_W / 2, y + 50);
-  ctx.fillText('Click an upgrade to buy it. Click anywhere else to undock.', VIEW_W / 2, y + 68);
+  ctx.fillText('Click an upgrade to buy it. Click anywhere else to undock. Hull repairs while docked.', VIEW_W / 2, y + 68);
   // Upgrade rows; their hit rects are recorded on the game for click handling.
   game.shopRects = [];
   let yy = y + 92;
@@ -471,25 +637,26 @@ function drawTitle(ctx, game) {
   centreText(ctx, 'VOIDBOUND', 150, 64, PALETTE.hud, true);
   centreText(ctx, 'DEEP SURVEY OF THE KESTREL REACH  ·  YEAR 2187', 182, 15, PALETTE.cyan, false);
   centreText(ctx, 'You are Captain Mara Venn of the survey skiff RV Lantern.', 230, 14, PALETTE.white, false);
-  centreText(ctx, 'Relay Kestrel needs the Reach charted: 9 systems, 6 contracts, one small ship.', 252, 14, PALETTE.white, false);
+  centreText(ctx, 'Relay Kestrel needs the Reach charted: 12 systems, 8 contracts, one small ship.', 252, 14, PALETTE.white, false);
   centreText(ctx, 'Fuel is the decision. Every burn spends it. Survey to earn it back.', 274, 14, PALETTE.hud, false);
   centreText(ctx, '▶  PRESS ENTER OR CLICK TO BEGIN', 330, 18, PALETTE.green, true);
   centreText(ctx, 'WASD / arrows — thrust    ·    click — autopilot    ·    SPACE — scan    ·    hold near a world to survey it', 380, 13, PALETTE.hudDim, false);
   centreText(ctx, 'Dock at a station (◆) to refuel and buy upgrades    ·    F — refuel    ·    Esc — pause    ·    M — mute', 402, 13, PALETTE.hudDim, false);
-  centreText(ctx, 'Chart 3 systems · survey Halcyon’s moons · find the Meridian · map the anomaly · rescue Kestrel-9 · reach the Far Rim', 440, 12, PALETTE.white, false);
+  centreText(ctx, 'Chart 3 systems · survey Halcyon’s moons · find the Meridian · map the anomaly · rescue Kestrel-9', 424, 12, PALETTE.white, false);
+  centreText(ctx, 'salvage 2 derelicts · chart the black hole’s ring · reach the Glass Sea — and mind the solar flares', 444, 12, PALETTE.white, false);
 }
 
 function drawBriefing(ctx, game) {
   ctx.fillStyle = 'rgba(3,5,12,0.78)';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-  centreText(ctx, 'MISSION BRIEFING — RELAY KESTREL', 90, 24, PALETTE.hud, true);
-  let y = 140;
+  centreText(ctx, 'MISSION BRIEFING — RELAY KESTREL', 70, 24, PALETTE.hud, true);
+  let y = 108;
   game.world && game.contractsList.forEach((c, i) => {
     centreText(ctx, `${i + 1}. ${c.title}`, y, 15, i === 0 ? PALETTE.green : PALETTE.white, i === 0);
     centreText(ctx, c.hint, y + 20, 12, PALETTE.hudDim, false);
-    y += 46;
+    y += 38;
   });
-  centreText(ctx, '▶  PRESS ENTER OR CLICK TO LAUNCH', 420, 16, PALETTE.green, true);
+  centreText(ctx, '▶  PRESS ENTER OR CLICK TO LAUNCH', 428, 16, PALETTE.green, true);
 }
 
 function drawEnd(ctx, game, title, lines) {
@@ -531,6 +698,13 @@ export function render(ctx, game, t) {
     ctx.arc(sys.x, sys.y, 300, 0, Math.PI * 2);
     ctx.stroke();
     drawStar(ctx, sys.x, sys.y, sys.starR, sys.star, sys.name, sys.charted);
+    if (sys.twin) {
+      const tw = sys.twin;
+      ctx.fillStyle = tw.color;
+      ctx.beginPath();
+      ctx.arc(tw.x, tw.y, tw.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
     for (const p of sys.planets) {
       if (p.revealed || Math.hypot(p.x - ship.x, p.y - ship.y) < 420) drawPlanet(ctx, p.x, p.y, p, t);
     }
@@ -539,6 +713,35 @@ export function render(ctx, game, t) {
   // Comet, when active.
   if (world.comet.active) {
     drawPlanet(ctx, world.comet.x, world.comet.y, world.comet, t);
+  }
+  // Wandering signals.
+  for (const s of world.signals) {
+    drawPlanet(ctx, s.x, s.y, s, t);
+  }
+  // Solar flare: a burning ring around its star.
+  if (world.flare) {
+    const f = world.flare;
+    const fx = f.system.x;
+    const fy = f.system.y;
+    const pulse = 1 + 0.08 * Math.sin(t * 6);
+    ctx.strokeStyle = f.warn > 0 ? 'rgba(255, 180, 84, 0.8)' : 'rgba(255, 90, 58, 0.95)';
+    ctx.lineWidth = f.warn > 0 ? 2 : 5;
+    ctx.beginPath();
+    ctx.arc(fx, fy, 300 * pulse, 0, Math.PI * 2);
+    ctx.stroke();
+    if (f.warn <= 0) {
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + t * 0.5;
+        ctx.beginPath();
+        ctx.moveTo(fx + Math.cos(a) * 300, fy + Math.sin(a) * 300);
+        ctx.lineTo(fx + Math.cos(a) * 340, fy + Math.sin(a) * 340);
+        ctx.stroke();
+      }
+    }
+    ctx.fillStyle = '#ffb454';
+    ctx.font = 'bold 12px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(f.warn > 0 ? 'FLARE INBOUND — KEEP CLEAR' : 'SOLAR FLARE', fx, fy - 320);
   }
   // Scan pulses.
   for (const p of scan.pulses) {
@@ -586,9 +789,48 @@ export function render(ctx, game, t) {
     ctx.fill();
   }
   ctx.globalAlpha = 1;
+  // Speed streaks: at high speed the stars streak past.
+  const spd = Math.hypot(ship.vx, ship.vy);
+  if (spd > 240) {
+    const ux = ship.vx / spd;
+    const uy = ship.vy / spd;
+    ctx.strokeStyle = 'rgba(200, 220, 255, 0.35)';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 8; i++) {
+      const ox = (Math.random() - 0.5) * 160;
+      const oy = (Math.random() - 0.5) * 160;
+      const sx = ship.x + ox - ux * 40;
+      const sy = ship.y + oy - uy * 40;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx - ux * 26, sy - uy * 26);
+      ctx.stroke();
+    }
+  }
   drawShip(ctx, ship, t);
+  // Next-contract target marker: a pulsing diamond where to fly.
+  const target = nextTarget(world);
+  if (target && game.screen === 'play') {
+    const pulse = 1 + 0.2 * Math.sin(t * 3);
+    ctx.strokeStyle = PALETTE.cyan;
+    ctx.lineWidth = 2;
+    ctx.save();
+    ctx.translate(target.x, target.y);
+    ctx.rotate(Math.PI / 4);
+    ctx.strokeRect(-9 * pulse, -9 * pulse, 18 * pulse, 18 * pulse);
+    ctx.restore();
+  }
   ctx.restore();
   ctx.restore();
+
+  // Hull-damage flash: a red vignette that fades.
+  if (world.hurtFlash > 0) {
+    ctx.fillStyle = `rgba(255, 60, 40, ${0.14 * world.hurtFlash})`;
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    ctx.strokeStyle = `rgba(255, 60, 40, ${0.5 * world.hurtFlash})`;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, VIEW_W - 6, VIEW_H - 6);
+  }
 
   // Screens and HUD on top.
   if (game.screen === 'title') {
@@ -606,7 +848,7 @@ export function render(ctx, game, t) {
     drawHud(ctx, game);
     drawEnd(ctx, game, 'RUN OVER', [
       world.runOverReason,
-      `Surveys completed: ${world.stats.surveys} · Systems charted: ${world.stats.systemsCharted}/9 · Data banked: ${world.data}`,
+      `Surveys completed: ${world.stats.surveys} · Systems charted: ${world.stats.systemsCharted}/${SYSTEMS.length} · Data banked: ${world.data}`,
       'The log keeps your discoveries. Fly again, Captain.',
     ]);
   } else if (game.screen === 'complete') {

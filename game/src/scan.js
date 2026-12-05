@@ -1,4 +1,4 @@
-// VOIDBOUND — scanning and surveying. One job: the scan pulse, holding a
+// VOIDBOUND v2 — scanning and surveying. One job: the scan pulse, holding a
 // survey ring over a body, and turning a finished survey into credits,
 // a discovery and a captain's-log entry.
 
@@ -65,10 +65,21 @@ function applyDiscovery(scan, world, ship, entry) {
       logEntry(world, `Sol ${world.sol} — Ruin scanner fitted: scanner range up.`);
     }
   } else if (body.discovery === 'storm') {
-    damageHull(ship, world, 18, 'Radiation storm at ' + body.name);
+    const dmg = Math.max(6, 18 - 6 * world.upgrades.shield);
+    damageHull(ship, world, dmg, 'Radiation storm at ' + body.name);
   } else if (body.discovery === 'rescue') {
     world.stats.rescues += 1;
     logEntry(world, `Sol ${world.sol} — Freighter Kestrel-9 safe. Relay Kestrel sends thanks.`);
+  } else if (body.discovery === 'derelict' || body.discovery === 'salvage') {
+    world.stats.derelicts += 1;
+    logEntry(world, `Sol ${world.sol} — Derelict salvaged (${world.stats.derelicts}/2 for the contract).`);
+  } else if (body.discovery === 'artifact') {
+    logEntry(world, `Sol ${world.sol} — The artifact hums in a language no one speaks. Relay Kestrel wants it studied.`);
+  } else if (body.discovery === 'blackhole') {
+    logEntry(world, `Sol ${world.sol} — Eventide mapped. The Maw keeps its secrets, but the ring is charted.`);
+  } else if (body.discovery === 'signal') {
+    world.stats.signals += 1;
+    logEntry(world, `Sol ${world.sol} — Signal answered. Something out there is listening.`);
   }
   checkContracts(world);
 }

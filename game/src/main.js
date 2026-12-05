@@ -1,4 +1,4 @@
-// VOIDBOUND — bootstrap and game loop. One job: own the screens (title /
+// VOIDBOUND v2 — bootstrap and game loop. One job: own the screens (title /
 // briefing / play / pause / run-over / campaign-complete), wire input to
 // the ship, run the update/render tick, and expose the ?shot= demo entry.
 
@@ -6,6 +6,7 @@ import { VIEW_W, VIEW_H, UPGRADES, CONTRACTS, ECONOMY, TIME } from './config.js'
 import { buildWorld, updateWorld, currentContract, fuelMax, logEntry, banner } from './world.js';
 import { createShip, updateShip, rescue } from './ship.js';
 import { createScan, fireScan, updateScan } from './scan.js';
+import { createEvents, updateEvents } from './events.js';
 import { createAudio, playScan, playDiscovery, playClick, playThrust, playAlarm, toggleMute } from './audio.js';
 import { createInput, attachInput, consume } from './input.js';
 import { render } from './render.js';
@@ -16,10 +17,11 @@ export function createGame(seed) {
   const world = buildWorld(seed);
   const ship = createShip(world);
   const scan = createScan();
+  const events = createEvents();
   const audio = createAudio();
   const input = createInput();
   const game = {
-    world, ship, scan, audio, input,
+    world, ship, scan, events, audio, input,
     screen: 'title',
     t: 0,
     camera: { x: 0, y: 0 },
@@ -153,6 +155,7 @@ function update(game, dt) {
       game.world = fresh.world;
       game.ship = fresh.ship;
       game.scan = fresh.scan;
+      game.events = fresh.events;
       game.nearStation = null;
       game.shopRects = [];
       game.screen = 'play';
@@ -175,6 +178,11 @@ function update(game, dt) {
   updateShip(ship, world, input, dt);
   updateScan(scan, world, ship, dt);
   updateWorld(world, dt, ship);
+  updateEvents(game, dt);
+  // Docked ships repair slowly at the station.
+  if (game.nearStation && ship.hull < 100) {
+    ship.hull = Math.min(100, ship.hull + 2 * dt);
+  }
   if (world.stats.surveys > before) playDiscovery(game.audio);
   if (ship.thrusting && Math.random() < dt * 2) playThrust(game.audio);
   game.nearStation = nearestStation(game);

@@ -1,8 +1,8 @@
-// VOIDBOUND — the sector and the run's state. One job: build the world from
-// a seed, hold everything that changes during a run, and judge contracts
+// VOIDBOUND v2 — the sector and the run's state. One job: build the world
+// from a seed, hold everything that changes during a run, and judge contracts
 // and timed events.
 
-import { SYSTEMS, COMET, CONTRACTS, TIME, SHIP } from './config.js';
+import { SYSTEMS, COMET, CONTRACTS, TIME, SHIP, EVENTS } from './config.js';
 import { mulberry32, range } from './random.js';
 
 // A flat list of every surveyable body, moons included, with live state.
@@ -36,6 +36,10 @@ export function buildWorld(seed) {
     systems,
     asteroids,
     comet: { ...COMET, active: false, surveyed: false, surveyProgress: 0, revealed: false },
+    // Random events (see events.js): wandering signals and solar flares.
+    signals: [], // surveyable signal sites {x,y,r:0,kind:'signal',...}
+    flare: null, // { system, warn, active, hit } or null
+    hurtFlash: 0, // red vignette timer after hull damage
     // Run state.
     sol: 1,
     solClock: 0, // seconds into the current sol
@@ -52,8 +56,8 @@ export function buildWorld(seed) {
     stranded: false,
     beaconDead: false,
     cometSeen: false,
-    upgrades: { tank: 0, scanner: 0, engine: 0, hull: 0, survey: 0 },
-    stats: { surveys: 0, systemsCharted: 0, distance: 0, rescues: 0 },
+    upgrades: { tank: 0, scanner: 0, engine: 0, hull: 0, survey: 0, shield: 0 },
+    stats: { surveys: 0, systemsCharted: 0, distance: 0, rescues: 0, derelicts: 0, signals: 0 },
   };
 }
 
@@ -88,7 +92,8 @@ export function thrustPower(world) {
   return 260 * (1 + world.upgrades.engine * 0.35);
 }
 
-// All surveyable bodies in one list (planets, moons, comet when active).
+// All surveyable bodies in one list (planets, moons, comet when active,
+// wandering signals while they live).
 export function allBodies(world) {
   const out = [];
   for (const sys of world.systems) {
@@ -98,6 +103,7 @@ export function allBodies(world) {
     }
   }
   if (world.comet.active) out.push({ body: world.comet, system: world.systems[3] });
+  for (const s of world.signals) out.push({ body: s, system: null });
   return out;
 }
 
@@ -149,6 +155,7 @@ export function updateWorld(world, dt, ship) {
   for (const b of world.banners) b.t += dt;
   world.banners = world.banners.filter((b) => b.t < 4.5);
   if (world.shake > 0) world.shake = Math.max(0, world.shake - dt * 30);
+  if (world.hurtFlash > 0) world.hurtFlash = Math.max(0, world.hurtFlash - dt * 1.4);
 }
 
 // Contract progress checks after every survey / chart / rescue.
@@ -173,12 +180,16 @@ export function checkContracts(world) {
   const meridian = () => world.systems[5].planets[0].surveyed;
   const anomaly = () => world.systems[7].planets[0].surveyed;
   const rescue = () => world.systems[6].planets[0].surveyed;
-  const farRim = () => world.systems[8].charted;
+  const salvage = () => world.stats.derelicts >= 2;
+  const blackhole = () => world.systems[10].planets[0].surveyed;
+  const glassSea = () => world.systems[11].charted;
 
   if (world.contractIndex === 0 && world.stats.systemsCharted >= 3) done(1);
   else if (world.contractIndex === 1 && moonsDone()) done(2);
   else if (world.contractIndex === 2 && meridian()) done(3);
   else if (world.contractIndex === 3 && anomaly()) done(4);
   else if (world.contractIndex === 4 && rescue()) done(5);
-  else if (world.contractIndex === 5 && farRim()) done(6);
+  else if (world.contractIndex === 5 && salvage()) done(6);
+  else if (world.contractIndex === 6 && blackhole()) done(7);
+  else if (world.contractIndex === 7 && glassSea()) done(8);
 }

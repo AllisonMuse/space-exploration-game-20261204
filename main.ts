@@ -1,4 +1,4 @@
-// VOIDBOUND — Deep Survey of the Kestrel Reach.
+// VOIDBOUND v2 — Deep Survey of the Kestrel Reach.
 // A make.fun entry (Node 22, standard library only): copy game/ and
 // screenshots/ beside this file to /output (or $MAKEFUN_OUTPUT_DIR) and
 // write /output/dossier.json with buildDossier from the vendored library.

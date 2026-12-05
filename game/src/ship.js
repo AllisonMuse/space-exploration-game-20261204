@@ -1,4 +1,4 @@
-// VOIDBOUND — the survey skiff RV Lantern. One job: thrust physics, drift,
+// VOIDBOUND v2 — the survey skiff RV Lantern. One job: thrust physics, drift,
 // autopilot, fuel burn, stranding and rescue.
 
 import { WORLD_W, WORLD_H, SHIP, TIME } from './config.js';
@@ -145,9 +145,10 @@ export function rescue(ship, world) {
   return true;
 }
 
-// Hull damage (radiation storms). Zero hull ends the run.
+// Hull damage (radiation storms, solar flares). Zero hull ends the run.
 export function damageHull(ship, world, amount, cause) {
   ship.hull = Math.max(0, ship.hull - amount);
+  world.hurtFlash = 1;
   banner(world, 'HULL DAMAGE', cause);
   logEntry(world, `Sol ${world.sol} — Hull damage: ${cause} (−${amount}).`);
   if (ship.hull <= 0) {
